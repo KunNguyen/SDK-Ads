@@ -90,6 +90,7 @@ namespace JisSDKAds.IAP
         TaskCompletionSource<bool> _readyTcs;
         Task _reconnectTask;
         string _lastInitError;
+        string _lastDisconnectReason;
 
         #endregion
 
@@ -212,7 +213,21 @@ namespace JisSDKAds.IAP
             try
             {
                 IAPLogger.LogConsole("Connecting to store...");
+                var disconnectsBefore = _disconnectCount;
                 await StoreService.Connect();
+                // Connect() also completes when it gives up, right after raising OnStoreDisconnected.
+                // Guard matches ReconnectCoreAsync so we never call FetchInitialProducts while Disconnected.
+                if (_disconnectCount != disconnectsBefore)
+                {
+                    var reason = string.IsNullOrEmpty(_lastDisconnectReason)
+                        ? "Store disconnected during connect."
+                        : $"Store disconnected: {_lastDisconnectReason}";
+                    FailReady(reason);
+                    return;
+                }
+                // Clear stale disconnect flag from an earlier failed boot connect so TryRecoverStoreAsync
+                // returns true once initial product fetch succeeds.
+                _storeDisconnected = false;
                 IAPLogger.LogConsole("Connected to store.");
                 FetchInitialProducts();
             }
@@ -454,6 +469,7 @@ namespace JisSDKAds.IAP
         {
             _storeDisconnected = true;
             _disconnectCount++;
+            _lastDisconnectReason = failure?.message;
             Debug.LogWarning($"[IAP] Store disconnected: {failure?.message ?? "unknown"}");
         }
 
